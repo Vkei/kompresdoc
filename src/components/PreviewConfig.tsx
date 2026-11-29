@@ -109,14 +109,20 @@ export function PreviewConfig({
   };
 
   const handleUnitToggle = (unit: "KB" | "MB") => {
+    const displayedVal =
+      selectedMode === "1mb"
+        ? "1.0"
+        : selectedMode === "500kb"
+        ? "500"
+        : targetInputValue;
+
     setTargetUnit(unit);
-    const num = parseFloat(targetInputValue);
-    if (!isNaN(num)) {
-      if (unit === "MB" && targetUnit === "KB") {
-        setTargetInputValue((num / 1024).toFixed(2));
-      } else if (unit === "KB" && targetUnit === "MB") {
-        setTargetInputValue(Math.round(num * 1024).toString());
-      }
+    setTargetInputValue(displayedVal);
+
+    const num = parseFloat(displayedVal);
+    if (!isNaN(num) && num > 0) {
+      const kb = unit === "MB" ? Math.round(num * 1024) : Math.round(num);
+      if (kb >= 1) setTargetKb(kb);
     }
   };
 
@@ -313,7 +319,7 @@ export function PreviewConfig({
             </span>
           ) : selectedMode === "target" ? (
             <span className="text-emerald-400 font-semibold">
-              Forced Strict Limit: Guaranteed under {formatBytes(currentCompressedSize)}
+              Target: {formatBytes(currentCompressedSize)} · Strict Multi-Pass Limit
             </span>
           ) : (
             <span>

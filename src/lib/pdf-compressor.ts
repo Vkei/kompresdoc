@@ -18,6 +18,7 @@ export interface CompressionProfile {
   badge: string;
   description: string;
   quality: number;
+  dpi: number;
   maxDimension: number;
   dpiNote: string;
   defaultRatio: number;
@@ -30,6 +31,7 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "100%",
     description: "Uncompressed original document.",
     quality: 1,
+    dpi: 72,
     maxDimension: 0,
     dpiNote: "Original resolution & structure",
     defaultRatio: 1.0,
@@ -40,7 +42,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Best Quality",
     description: "Light compression with sharp print & text fidelity.",
     quality: 0.88,
-    maxDimension: 2600,
+    dpi: 200,
+    maxDimension: 4000,
     dpiNote: "Pictures at 200 dpi · light loss",
     defaultRatio: 0.70,
   },
@@ -50,7 +53,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Recommended",
     description: "Balanced compromise between file size and image clarity.",
     quality: 0.76,
-    maxDimension: 1920,
+    dpi: 150,
+    maxDimension: 4000,
     dpiNote: "Pictures at 150 dpi · balanced",
     defaultRatio: 0.42,
   },
@@ -60,7 +64,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Most Popular",
     description: "Significant size cut, ideal for email and portals.",
     quality: 0.60,
-    maxDimension: 1400,
+    dpi: 110,
+    maxDimension: 4000,
     dpiNote: "Pictures at 110 dpi · soft when zoomed",
     defaultRatio: 0.19,
   },
@@ -70,7 +75,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Strict ≤ 1 MB",
     description: "Strictly forces PDF under 1.0 MB (1024 KB) using multi-pass optimization.",
     quality: 0.70,
-    maxDimension: 1600,
+    dpi: 150,
+    maxDimension: 4000,
     dpiNote: "Forced strictly ≤ 1.0 MB limit",
     defaultRatio: 0.20,
   },
@@ -80,7 +86,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Strict ≤ 500 KB",
     description: "Strictly forces PDF under 500 KB for strict job & government portals.",
     quality: 0.55,
-    maxDimension: 1300,
+    dpi: 110,
+    maxDimension: 4000,
     dpiNote: "Forced strictly ≤ 500 KB limit",
     defaultRatio: 0.12,
   },
@@ -90,7 +97,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Smallest",
     description: "Maximum compression for strict upload limits (Gov, scholarships).",
     quality: 0.45,
-    maxDimension: 1000,
+    dpi: 72,
+    maxDimension: 4000,
     dpiNote: "Pictures at 72 dpi · web & gov forms",
     defaultRatio: 0.10,
   },
@@ -100,7 +108,8 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Forced Limit",
     description: "Strictly forces the output to be under your custom size limit.",
     quality: 0.70,
-    maxDimension: 1600,
+    dpi: 150,
+    maxDimension: 4000,
     dpiNote: "Adaptive multi-pass calibration",
     defaultRatio: 0.25,
   },
@@ -110,6 +119,7 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "Full HD",
     description: "Clamps all pages to max 1920px width/height.",
     quality: 0.78,
+    dpi: 150,
     maxDimension: 1920,
     dpiNote: "Full HD max 1920px boundary",
     defaultRatio: 0.35,
@@ -120,6 +130,7 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
     badge: "HD",
     description: "Clamps all pages to max 1280px width/height.",
     quality: 0.72,
+    dpi: 110,
     maxDimension: 1280,
     dpiNote: "HD max 1280px boundary",
     defaultRatio: 0.22,
@@ -152,6 +163,8 @@ export interface CompressResult {
   pageCount: number;
   downloadUrl: string;
   passesRun: number;
+  targetMet?: boolean;
+  targetBytes?: number;
 }
 
 export interface PdfMetadata {
@@ -233,25 +246,27 @@ export async function inspectPdf(file: File): Promise<PdfMetadata> {
   }
 }
 
+const MAX_CANVAS_SIDE = 4000;
+
 async function renderPageToJpegBlob(
   pdfPage: import("pdfjs-dist").PDFPageProxy,
   quality: number,
-  maxDimension: number
+  dpi: number,
+  maxDimension: number = MAX_CANVAS_SIDE
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const unscaledViewport = pdfPage.getViewport({ scale: 1 });
 
-  let scale = 1.0;
-  if (maxDimension > 0) {
-    const largestDim = Math.max(unscaledViewport.width, unscaledViewport.height);
-    if (largestDim > maxDimension) {
-      scale = maxDimension / largestDim;
-    }
+  let scale = dpi / 72;
+  const maxAllowedSide = maxDimension > 0 ? Math.min(MAX_CANVAS_SIDE, maxDimension) : MAX_CANVAS_SIDE;
+  const largestDim = Math.max(unscaledViewport.width, unscaledViewport.height);
+  if (largestDim * scale > maxAllowedSide) {
+    scale = maxAllowedSide / largestDim;
   }
 
   const viewport = pdfPage.getViewport({ scale });
   const canvas = document.createElement("canvas");
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
 
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("Could not acquire 2D canvas context.");
@@ -268,7 +283,8 @@ async function renderPageToJpegBlob(
     canvas.toBlob(
       (blob) => {
         if (blob) {
-          resolve({ blob, width: viewport.width, height: viewport.height });
+          // Keep original physical page dimensions (points at 72 DPI)
+          resolve({ blob, width: unscaledViewport.width, height: unscaledViewport.height });
         } else {
           reject(new Error("Failed to encode canvas to JPEG."));
         }
@@ -279,11 +295,11 @@ async function renderPageToJpegBlob(
   });
 }
 
-function compressionParamsForT(t: number): { quality: number; maxDim: number } {
+function compressionParamsForT(t: number): { quality: number; dpi: number; maxDim: number } {
   const clamped = Math.max(0, Math.min(1, t));
-  const quality = Math.max(0.05, Math.min(0.96, 0.05 + clamped * 0.91));
-  const maxDim = Math.round(240 + Math.pow(clamped, 1.15) * 2560);
-  return { quality, maxDim };
+  const dpi = Math.round(50 + clamped * 200); // 50 to 250 DPI
+  const quality = Math.max(0.4, Math.min(0.92, 0.4 + clamped * 0.52)); // 0.4 to 0.92
+  return { quality, dpi, maxDim: MAX_CANVAS_SIDE };
 }
 
 function pickSamplePages(totalPages: number, maxSamples: number = 5): number[] {
@@ -302,6 +318,7 @@ async function executeCompressionPass(
   pdfDoc: import("pdfjs-dist").PDFDocumentProxy,
   totalPages: number,
   quality: number,
+  dpi: number,
   maxDim: number,
   passIndex: number,
   totalPasses: number,
@@ -345,7 +362,7 @@ async function executeCompressionPass(
     }
 
     const page = await pdfDoc.getPage(pageNum);
-    const { blob: imgBlob, width, height } = await renderPageToJpegBlob(page, quality, maxDim);
+    const { blob: imgBlob, width, height } = await renderPageToJpegBlob(page, quality, dpi, maxDim);
     const imgBytes = new Uint8Array(await imgBlob.arrayBuffer());
 
     const embeddedJpg = await outputPdf.embedJpg(imgBytes);
@@ -403,47 +420,33 @@ export async function compressPdf(
     statusText: "Analyzing PDF document structure...",
   });
 
-  // Mode: Original or already smaller than target
+  // Mode: Original or already smaller than/equal to target -> return original file
   if (level === "original" || (isForcedTarget && targetBytes && originalSize <= targetBytes)) {
-    report({
-      current: 50,
-      total: 100,
-      percent: 50,
-      stage: "compressing",
-      statusText: `Packing streams (already within ${targetBytes ? Math.round(targetBytes / 1024) + " KB" : "target"} limit)...`,
-    });
-
+    const originalBlob = new Blob([fileBytes], { type: "application/pdf" });
     const srcPdf = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
-    const outPdf = await PDFDocument.create();
     const totalPages = srcPdf.getPageCount();
-    const pageIndices = Array.from({ length: totalPages }, (_, i) => i);
-
-    const copiedPages = await outPdf.copyPages(srcPdf, pageIndices);
-    copiedPages.forEach((p) => outPdf.addPage(p));
-
-    const outputBytes = await outPdf.save({ useObjectStreams: true });
-    const blob = new Blob([outputBytes.buffer as ArrayBuffer], { type: "application/pdf" });
-    const compressedSize = blob.size;
-    const savedBytes = Math.max(0, originalSize - compressedSize);
-    const savedPercent = (savedBytes / originalSize) * 100;
 
     report({
       current: 100,
       total: 100,
       percent: 100,
       stage: "done",
-      statusText: "Complete!",
+      statusText: targetBytes
+        ? `Original file (${Math.round(originalSize / 1024)} KB) is already within ${Math.round(targetBytes / 1024)} KB target.`
+        : "Complete!",
     });
 
     return {
-      blob,
+      blob: originalBlob,
       originalSize,
-      compressedSize,
-      savedBytes,
-      savedPercent,
+      compressedSize: originalSize,
+      savedBytes: 0,
+      savedPercent: 0,
       pageCount: totalPages,
-      downloadUrl: URL.createObjectURL(blob),
-      passesRun: 1,
+      downloadUrl: URL.createObjectURL(originalBlob),
+      passesRun: 0,
+      targetMet: true,
+      targetBytes,
     };
   }
 
@@ -483,11 +486,11 @@ export async function compressPdf(
       let smallestBlob: Blob | null = null;
 
       if (totalPages <= 5) {
-        // Direct full-document binary search for fast documents (<= 5 pages)
-        const maxPasses = 6;
+        // Direct full-document binary search for fast documents (<= 5 pages), max 8 iterations
+        const maxPasses = 8;
         for (let i = 0; i < maxPasses; i++) {
           passesRun++;
-          const { quality, maxDim } = compressionParamsForT(t);
+          const { quality, dpi, maxDim } = compressionParamsForT(t);
           const startPct = 10 + Math.round((i / maxPasses) * 80);
           const endPct = 10 + Math.round(((i + 1) / maxPasses) * 80);
 
@@ -495,6 +498,7 @@ export async function compressPdf(
             pdfDoc,
             totalPages,
             quality,
+            dpi,
             maxDim,
             i,
             maxPasses,
@@ -513,8 +517,8 @@ export async function compressPdf(
             if (!bestUnderBlob || blob.size > bestUnderBlob.size) {
               bestUnderBlob = blob;
             }
-            // Within 92%–100% of target or already at maximum raster quality -> done
-            if (blob.size >= targetBytes * 0.92 || t >= 0.98) {
+            // Within 90%–100% of target or already at maximum raster quality (250 DPI, Q=0.92) -> done
+            if (blob.size >= targetBytes * 0.90 || t >= 0.98) {
               break;
             }
             low = t;
@@ -522,7 +526,7 @@ export async function compressPdf(
             high = t;
           }
 
-          if (high - low < 0.025) break;
+          if (high - low < 0.015) break;
           t = (low + high) / 2;
         }
       } else {
@@ -535,7 +539,7 @@ export async function compressPdf(
         const maxCalPasses = 5;
         for (let i = 0; i < maxCalPasses; i++) {
           passesRun++;
-          const { quality, maxDim } = compressionParamsForT(t);
+          const { quality, dpi, maxDim } = compressionParamsForT(t);
           const startPct = 10 + Math.round((i / maxCalPasses) * 35);
           const endPct = 10 + Math.round(((i + 1) / maxCalPasses) * 35);
 
@@ -543,6 +547,7 @@ export async function compressPdf(
             pdfDoc,
             totalPages,
             quality,
+            dpi,
             maxDim,
             i,
             maxCalPasses,
@@ -559,7 +564,7 @@ export async function compressPdf(
               bestSampleT = t;
               foundSampleUnder = true;
             }
-            if (estimatedFullSize >= targetBytes * 0.91 || t >= 0.98) {
+            if (estimatedFullSize >= targetBytes * 0.90 || t >= 0.98) {
               break;
             }
             low = t;
@@ -567,16 +572,16 @@ export async function compressPdf(
             high = t;
           }
 
-          if (high - low < 0.03) break;
+          if (high - low < 0.02) break;
           t = (low + high) / 2;
         }
 
         let currentT = foundSampleUnder ? bestSampleT : low;
 
-        // Run full-document passes (1 main pass + up to 2 corrective passes if needed)
+        // Run full-document passes (1 main pass + up to 2 corrective passes, total <= 8)
         for (let fullIdx = 0; fullIdx < 3; fullIdx++) {
           passesRun++;
-          const { quality, maxDim } = compressionParamsForT(currentT);
+          const { quality, dpi, maxDim } = compressionParamsForT(currentT);
           const startPct = 45 + fullIdx * 17;
           const endPct = Math.min(97, startPct + 17);
 
@@ -584,6 +589,7 @@ export async function compressPdf(
             pdfDoc,
             totalPages,
             quality,
+            dpi,
             maxDim,
             fullIdx,
             3,
@@ -604,8 +610,8 @@ export async function compressPdf(
             if (!bestUnderBlob || fullBlob.size > bestUnderBlob.size) {
               bestUnderBlob = fullBlob;
             }
-            // Close enough (>= 88% of target) or max quality reached
-            if (fullBlob.size >= targetBytes * 0.88 || currentT >= 0.98) {
+            // Within 90%–100% of target or max quality reached
+            if (fullBlob.size >= targetBytes * 0.90 || currentT >= 0.98) {
               break;
             }
             low = currentT;
@@ -618,21 +624,29 @@ export async function compressPdf(
             currentT = Math.max(low, Math.min((low + high) / 2, adjustedT));
           }
 
-          if (high - low < 0.02) break;
+          if (high - low < 0.015) break;
         }
       }
 
-      const finalBlob = bestUnderBlob ?? smallestBlob!;
+      const candidateBlob = bestUnderBlob ?? smallestBlob!;
+      // If result is not smaller than the original, return the original file
+      const finalBlob =
+        candidateBlob.size >= originalSize
+          ? new Blob([fileBytes], { type: "application/pdf" })
+          : candidateBlob;
       const compressedSize = finalBlob.size;
       const savedBytes = Math.max(0, originalSize - compressedSize);
       const savedPercent = (savedBytes / originalSize) * 100;
+      const targetMet = compressedSize <= targetBytes;
 
       report({
         current: totalPages,
         total: totalPages,
         percent: 100,
         stage: "done",
-        statusText: `Target Met! Compressed to ${Math.round(compressedSize / 1024)} KB.`,
+        statusText: targetMet
+          ? `Target Met! Compressed to ${Math.round(compressedSize / 1024)} KB.`
+          : `Could not reach ${targetKbLabel} KB target. Actual size: ${Math.round(compressedSize / 1024)} KB.`,
       });
 
       return {
@@ -644,15 +658,18 @@ export async function compressPdf(
         pageCount: totalPages,
         downloadUrl: URL.createObjectURL(finalBlob),
         passesRun,
+        targetMet,
+        targetBytes,
       };
     }
 
     // Standard preset compression
     const profile = COMPRESSION_PROFILES[level];
-    const finalBlob = await executeCompressionPass(
+    const candidateBlob = await executeCompressionPass(
       pdfDoc,
       totalPages,
       profile.quality,
+      profile.dpi,
       profile.maxDimension,
       0,
       1,
@@ -660,6 +677,10 @@ export async function compressPdf(
       abortSignal
     );
 
+    const finalBlob =
+      candidateBlob.size >= originalSize
+        ? new Blob([fileBytes], { type: "application/pdf" })
+        : candidateBlob;
     const compressedSize = finalBlob.size;
     const savedBytes = Math.max(0, originalSize - compressedSize);
     const savedPercent = (savedBytes / originalSize) * 100;

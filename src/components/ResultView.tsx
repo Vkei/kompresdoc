@@ -47,12 +47,20 @@ export function ResultView({ result, fileName, onReset }: ResultViewProps) {
 
   return (
     <div className="w-full glass-panel rounded-3xl p-6 sm:p-10 space-y-8 animate-in fade-in zoom-in-95 duration-300">
-      {/* Success Header */}
+      {/* Success / Target Status Header */}
       <div className="text-center space-y-2">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold">
-          <CheckCircle className="h-4 w-4" />
-          <span>Compression Completed Successfully</span>
-        </div>
+        {result.targetMet === false && result.targetBytes ? (
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-semibold">
+            <span>
+              Could not reach {formatBytes(result.targetBytes)} target · Actual size: {formatBytes(result.compressedSize)}
+            </span>
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold">
+            <CheckCircle className="h-4 w-4" />
+            <span>Compression Completed Successfully</span>
+          </div>
+        )}
         <h2 className="text-2xl sm:text-3xl font-bold text-zinc-100 tracking-tight">
           Your PDF is ready to download!
         </h2>
