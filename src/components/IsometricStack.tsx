@@ -23,25 +23,37 @@ export function IsometricStack({
   const [currentHeight, setCurrentHeight] = useState<number>(targetStackHeight);
   const compRef = useRef<HTMLDivElement>(null);
   const animValueRef = useRef({ h: targetStackHeight });
+  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    // Anime.js elastic compressor animation
+    // Cancel any pending rAF before starting new animation
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+
     animate(animValueRef.current, {
       h: targetStackHeight,
-      duration: 650,
+      duration: 600,
       ease: "outElastic(1.1, 0.45)",
       onUpdate: () => {
-        setCurrentHeight(Math.round(animValueRef.current.h));
+        // Batch state updates to rAF to avoid excessive renders
+        if (rafRef.current !== null) return;
+        rafRef.current = requestAnimationFrame(() => {
+          setCurrentHeight(Math.round(animValueRef.current.h));
+          rafRef.current = null;
+        });
       },
     });
 
     if (compRef.current) {
       animate(compRef.current, {
         scale: [0.97, 1],
-        duration: 400,
+        duration: 380,
         ease: "outBack(1.5)",
       });
     }
+
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
   }, [targetStackHeight]);
 
   const stackHeight = currentHeight;
@@ -59,7 +71,8 @@ export function IsometricStack({
       {/* SVG Isometric Box & Paper Stack */}
       <svg
         viewBox="0 0 280 280"
-        className="w-full h-full overflow-visible drop-shadow-[0_25px_35px_rgba(0,0,0,0.8)]"
+        className="w-full h-full overflow-visible"
+        style={{ filter: "drop-shadow(0 20px 28px rgba(0,0,0,0.75))" }}
       >
         <defs>
           <linearGradient id="topFaceGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -84,8 +97,8 @@ export function IsometricStack({
         {/* Isometric base shadow */}
         <polygon
           points="140,245 250,185 140,125 30,185"
-          fill="rgba(0, 0, 0, 0.6)"
-          className="blur-md"
+          fill="rgba(0, 0, 0, 0.5)"
+          className="blur-sm"
         />
 
         <g>
@@ -94,7 +107,7 @@ export function IsometricStack({
           <polygon points="40,175 140,230 140,238 40,183" fill="#050608" />
           <polygon points="140,230 240,175 240,183 140,238" fill="#0e1118" />
 
-          {/* Paper Pages (Height dynamically animated via Anime.js) */}
+          {/* Paper Pages */}
           <polygon
             points={`40,${170 - stackHeight} 140,${225 - stackHeight} 140,225 40,170`}
             fill="url(#paperEdgeGrad)"

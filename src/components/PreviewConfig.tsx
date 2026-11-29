@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { animate } from "animejs";
 import {
   FileText,
@@ -36,13 +36,19 @@ export function PreviewConfig({
   isProcessing,
 }: PreviewConfigProps) {
   const [selectedMode, setSelectedMode] = useState<RadialMode>("strong");
-  const [targetKb, setTargetKb] = useState<number>(
-    Math.max(100, Math.round((metadata.fileSize * 0.19) / 1024))
-  );
-  const [targetUnit, setTargetUnit] = useState<"KB" | "MB">("MB");
-  const [targetInputValue, setTargetInputValue] = useState<string>(
-    ((metadata.fileSize * 0.19) / (1024 * 1024)).toFixed(1)
-  );
+
+  // Compute stable defaults once from metadata (useMemo guards re-computation)
+  const { defaultTargetKb, defaultUnit, defaultInputValue } = useMemo(() => {
+    const kb = Math.max(50, Math.round((metadata.fileSize * 0.19) / 1024));
+    const unit: "KB" | "MB" = kb >= 1024 ? "MB" : "KB";
+    const input = unit === "MB" ? (kb / 1024).toFixed(2) : kb.toString();
+    return { defaultTargetKb: kb, defaultUnit: unit, defaultInputValue: input };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // intentionally runs once on mount
+
+  const [targetKb, setTargetKb] = useState<number>(defaultTargetKb);
+  const [targetUnit, setTargetUnit] = useState<"KB" | "MB">(defaultUnit);
+  const [targetInputValue, setTargetInputValue] = useState<string>(defaultInputValue);
 
   const headlineTargetRef = useRef<HTMLSpanElement>(null);
   const watermarkRef = useRef<HTMLSpanElement>(null);
@@ -96,8 +102,9 @@ export function PreviewConfig({
     setTargetInputValue(val);
     const num = parseFloat(val);
     if (!isNaN(num) && num > 0) {
+      // No floor clamping — user is in control; compression handles edge cases
       const kb = targetUnit === "MB" ? Math.round(num * 1024) : Math.round(num);
-      setTargetKb(kb);
+      if (kb >= 1) setTargetKb(kb);
     }
   };
 
@@ -114,7 +121,7 @@ export function PreviewConfig({
   };
 
   // Direct compression execution helper
-  const executeCompressionForMode = (mode: RadialMode) => {
+  const executeCompressionForMode = useCallback((mode: RadialMode) => {
     let targetBytes: number | undefined = undefined;
     if (mode === "1mb") {
       targetBytes = 1024 * 1024;
@@ -124,16 +131,16 @@ export function PreviewConfig({
       targetBytes = targetKb * 1024;
     }
     onStartCompress(mode as CompressionLevel, targetBytes);
-  };
+  }, [targetKb, onStartCompress]);
 
   // Click once to select, click second time to run!
-  const handleShortcutClick = (mode: RadialMode) => {
+  const handleShortcutClick = useCallback((mode: RadialMode) => {
     if (selectedMode === mode) {
       executeCompressionForMode(mode);
     } else {
       setSelectedMode(mode);
     }
-  };
+  }, [selectedMode, executeCompressionForMode]);
 
   const handlePresetClick = (kb: number) => {
     setTargetKb(kb);
@@ -375,9 +382,9 @@ export function PreviewConfig({
             <div className="relative flex items-center bg-zinc-900 border border-white/10 rounded-xl overflow-hidden focus-within:border-emerald-500">
               <input
                 type="number"
-                step="0.1"
-                min="0.05"
-                max="500"
+                step={targetUnit === "MB" ? "0.1" : "1"}
+                min={targetUnit === "MB" ? "0.01" : "1"}
+                max={targetUnit === "MB" ? "9999" : "9999999"}
                 value={
                   selectedMode === "1mb"
                     ? "1.0"
@@ -389,7 +396,7 @@ export function PreviewConfig({
                   handleTargetInputChange(e.target.value);
                   setSelectedMode("target");
                 }}
-                className="w-24 px-3 py-2 bg-transparent text-sm font-mono font-bold text-zinc-100 focus:outline-none"
+                className="w-28 px-3 py-2 bg-transparent text-sm font-mono font-bold text-zinc-100 focus:outline-none"
               />
               <div className="flex border-l border-white/10">
                 <button

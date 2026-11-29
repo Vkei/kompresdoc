@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import React, { useRef, useEffect } from "react";
+import React, { useRef, useEffect, useCallback } from "react";
 import { animate } from "animejs";
 import { formatBytes } from "@/lib/utils";
 
@@ -115,7 +115,7 @@ export function RadialSelector({
     },
   ];
 
-  // Anime.js elastic glass spring animation on hover / selection
+  // Animate selected sector outward, deselected back to center
   useEffect(() => {
     sectors.forEach((sector) => {
       const el = sectorRefs.current[sector.id];
@@ -126,14 +126,11 @@ export function RadialSelector({
 
       if (isSelected) {
         const offsetDist = 16;
-        const targetX = offsetDist * Math.cos(radCenter);
-        const targetY = offsetDist * Math.sin(radCenter);
-
         animate(el, {
-          translateX: targetX,
-          translateY: targetY,
+          translateX: offsetDist * Math.cos(radCenter),
+          translateY: offsetDist * Math.sin(radCenter),
           scale: 1.06,
-          duration: 550,
+          duration: 500,
           ease: "outElastic(1.2, 0.5)",
         });
       } else {
@@ -141,7 +138,7 @@ export function RadialSelector({
           translateX: 0,
           translateY: 0,
           scale: 1.0,
-          duration: 350,
+          duration: 300,
           ease: "outQuad",
         });
       }
@@ -150,25 +147,26 @@ export function RadialSelector({
     if (hubRef.current) {
       animate(hubRef.current, {
         scale: [0.96, 1],
-        duration: 400,
+        duration: 350,
         ease: "outBack(1.4)",
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMode]);
 
-  const handleWedgeClick = (mode: RadialMode) => {
+  // Click: select on first click, trigger compress on second click
+  const handleWedgeClick = useCallback((mode: RadialMode) => {
     if (selectedMode === mode) {
-      // Clicked second time on already selected mode -> execute compression immediately!
       if (onTriggerCompress) onTriggerCompress(mode);
     } else {
       onSelectMode(mode);
     }
-  };
+  }, [selectedMode, onSelectMode, onTriggerCompress]);
 
-  const handleWedgeDoubleClick = (mode: RadialMode) => {
+  const handleWedgeDoubleClick = useCallback((mode: RadialMode) => {
     onSelectMode(mode);
     if (onTriggerCompress) onTriggerCompress(mode);
-  };
+  }, [onSelectMode, onTriggerCompress]);
 
   const currentOption = sectors.find((s) => s.id === selectedMode) || sectors[2];
   const currentCompressedSize =
@@ -185,16 +183,17 @@ export function RadialSelector({
     <div className="relative w-[340px] h-[340px] sm:w-[410px] sm:h-[410px] flex items-center justify-center select-none">
       <svg
         viewBox="0 0 400 400"
-        className="w-full h-full overflow-visible drop-shadow-[0_20px_35px_rgba(0,0,0,0.8)]"
+        className="w-full h-full overflow-visible"
+        style={{ filter: "drop-shadow(0 16px 28px rgba(0,0,0,0.75))" }}
       >
         <defs>
-          <filter id="frostedGlassFilter" x="-30%" y="-30%" width="160%" height="160%">
-            <feDropShadow dx="0" dy="10" stdDeviation="14" floodColor="rgba(0,0,0,0.7)" />
-            <feDropShadow dx="0" dy="0" stdDeviation="12" floodColor="rgba(255,255,255,0.45)" />
+          {/* Lighter, GPU-friendly shadow — no double feDropShadow stacking */}
+          <filter id="frostedGlassFilter" x="-20%" y="-20%" width="140%" height="140%">
+            <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="rgba(0,0,0,0.6)" />
           </filter>
 
           <filter id="darkGlassFilter" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="4" stdDeviation="6" floodColor="rgba(0,0,0,0.4)" />
+            <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="rgba(0,0,0,0.35)" />
           </filter>
 
           <linearGradient id="activeGlassGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -204,8 +203,8 @@ export function RadialSelector({
           </linearGradient>
 
           <linearGradient id="glassSheenGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.9" />
-            <stop offset="40%" stopColor="#ffffff" stopOpacity="0.3" />
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.85" />
+            <stop offset="40%" stopColor="#ffffff" stopOpacity="0.25" />
             <stop offset="100%" stopColor="#ffffff" stopOpacity="0.0" />
           </linearGradient>
 
@@ -255,13 +254,10 @@ export function RadialSelector({
               ref={(el) => {
                 sectorRefs.current[sector.id] = el;
               }}
-              onMouseEnter={() => onSelectMode(sector.id)}
               onClick={() => handleWedgeClick(sector.id)}
               onDoubleClick={() => handleWedgeDoubleClick(sector.id)}
               className="cursor-pointer"
-              style={{
-                transformOrigin: `${cx}px ${cy}px`,
-              }}
+              style={{ transformOrigin: `${cx}px ${cy}px` }}
             >
               <path
                 d={pathD}
@@ -269,14 +265,13 @@ export function RadialSelector({
                 stroke={isSelected ? "#ffffff" : "rgba(255, 255, 255, 0.12)"}
                 strokeWidth={isSelected ? 2 : 1}
                 filter={isSelected ? "url(#frostedGlassFilter)" : "url(#darkGlassFilter)"}
-                className="transition-colors duration-150 hover:brightness-110"
               />
 
               {isSelected && (
                 <path
                   d={pathD}
                   fill="url(#glassSheenGrad)"
-                  opacity="0.75"
+                  opacity="0.7"
                   pointerEvents="none"
                 />
               )}
@@ -329,7 +324,7 @@ export function RadialSelector({
             fill="url(#hubGrad)"
             stroke="rgba(255, 255, 255, 0.2)"
             strokeWidth="1.5"
-            className="shadow-2xl transition-all duration-200 group-hover:stroke-emerald-400/50"
+            className="transition-colors duration-200 group-hover:stroke-emerald-400/50"
           />
 
           <text
@@ -388,7 +383,7 @@ export function RadialSelector({
 
       {/* Helpful Hint */}
       <div className="absolute -bottom-6 text-[11px] text-zinc-500 font-medium tracking-tight">
-        💡 Double-click any choice to compress instantly
+        💡 Click to select · Click again or double-click to compress
       </div>
     </div>
   );
