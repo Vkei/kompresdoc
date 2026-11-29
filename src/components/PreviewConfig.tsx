@@ -121,14 +121,14 @@ export function PreviewConfig({
   };
 
   // Direct compression execution helper
-  const executeCompressionForMode = useCallback((mode: RadialMode) => {
+  const executeCompressionForMode = useCallback((mode: RadialMode, overrideTargetKb?: number) => {
     let targetBytes: number | undefined = undefined;
     if (mode === "1mb") {
       targetBytes = 1024 * 1024;
     } else if (mode === "500kb") {
       targetBytes = 500 * 1024;
     } else if (mode === "target") {
-      targetBytes = targetKb * 1024;
+      targetBytes = (overrideTargetKb ?? targetKb) * 1024;
     }
     onStartCompress(mode as CompressionLevel, targetBytes);
   }, [targetKb, onStartCompress]);
@@ -143,12 +143,16 @@ export function PreviewConfig({
   }, [selectedMode, executeCompressionForMode]);
 
   const handlePresetClick = (kb: number) => {
-    setTargetKb(kb);
-    const targetModeToSet = kb === 1000 ? "1mb" : kb === 500 ? "500kb" : "target";
+    const targetModeToSet: RadialMode = kb === 1000 ? "1mb" : kb === 500 ? "500kb" : "target";
+    const isAlreadyThisExactPreset =
+      selectedMode === targetModeToSet &&
+      (targetModeToSet !== "target" || targetKb === kb);
 
-    if (selectedMode === targetModeToSet) {
-      // Clicked second time on active preset -> execute!
-      executeCompressionForMode(targetModeToSet);
+    setTargetKb(kb);
+
+    if (isAlreadyThisExactPreset) {
+      // Clicked second time on active preset -> execute with exact kb!
+      executeCompressionForMode(targetModeToSet, kb);
     } else {
       if (kb === 1000) {
         setSelectedMode("1mb");
@@ -157,7 +161,7 @@ export function PreviewConfig({
       } else {
         if (kb >= 1000) {
           setTargetUnit("MB");
-          setTargetInputValue((kb / 1024).toFixed(1));
+          setTargetInputValue((kb / 1024).toFixed(2));
         } else {
           setTargetUnit("KB");
           setTargetInputValue(kb.toString());
@@ -450,7 +454,7 @@ export function PreviewConfig({
                   setTargetKb(kb);
                   const mode = kb === 1000 ? "1mb" : kb === 500 ? "500kb" : "target";
                   setSelectedMode(mode);
-                  executeCompressionForMode(mode);
+                  executeCompressionForMode(mode, kb);
                 }}
                 title="Click to select · Click again to compress immediately"
                 className={`px-3 py-1 rounded-xl text-xs font-mono font-semibold transition-all cursor-pointer
