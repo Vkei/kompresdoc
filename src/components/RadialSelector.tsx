@@ -1,7 +1,6 @@
 ﻿"use client";
 
-import React, { useRef, useEffect, useCallback } from "react";
-import { animate } from "animejs";
+import React, { useRef, useEffect, useCallback, useMemo } from "react";
 import { formatBytes } from "@/lib/utils";
 
 export type RadialMode =
@@ -32,7 +31,7 @@ interface RadialSelectorProps {
   calculatedSizes: Record<RadialMode, number>;
 }
 
-export function RadialSelector({
+export const RadialSelector = React.memo(function RadialSelector({
   originalSize,
   selectedMode,
   targetBytes,
@@ -47,8 +46,9 @@ export function RadialSelector({
 
   const sectorRefs = useRef<Record<string, SVGGElement | null>>({});
   const hubRef = useRef<SVGGElement | null>(null);
+  const prevSelectedModeRef = useRef<RadialMode | null>(null);
 
-  const sectors: RadialOption[] = [
+  const sectors: RadialOption[] = useMemo(() => [
     {
       id: "light",
       title: "Light",
@@ -113,46 +113,81 @@ export function RadialSelector({
       detail: "Unmodified original file size",
       angleCenter: -135,
     },
-  ];
+  ], [originalSize, targetBytes, calculatedSizes]);
 
-  // Animate selected sector outward, deselected back to center
+  // Animate only previously selected and newly selected sectors using WAAPI
   useEffect(() => {
-    sectors.forEach((sector) => {
-      const el = sectorRefs.current[sector.id];
-      if (!el) return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isHidden = typeof document !== "undefined" && document.hidden;
 
-      const isSelected = selectedMode === sector.id;
+    const getTransformForSector = (sector: RadialOption, selected: boolean) => {
+      if (!selected) return "translate(0px, 0px) scale(1)";
       const radCenter = (sector.angleCenter * Math.PI) / 180;
+      const offsetDist = 16;
+      const dx = (offsetDist * Math.cos(radCenter)).toFixed(2);
+      const dy = (offsetDist * Math.sin(radCenter)).toFixed(2);
+      return `translate(${dx}px, ${dy}px) scale(1.06)`;
+    };
 
-      if (isSelected) {
-        const offsetDist = 16;
-        animate(el, {
-          translateX: offsetDist * Math.cos(radCenter),
-          translateY: offsetDist * Math.sin(radCenter),
-          scale: 1.06,
-          duration: 500,
-          ease: "outElastic(1.2, 0.5)",
-        });
-      } else {
-        animate(el, {
-          translateX: 0,
-          translateY: 0,
-          scale: 1.0,
-          duration: 300,
-          ease: "outQuad",
-        });
+    const animateSector = (mode: RadialMode, selected: boolean, immediate: boolean) => {
+      const el = sectorRefs.current[mode];
+      const sector = sectors.find((s) => s.id === mode);
+      if (!el || !sector) return;
+
+      const targetTransform = getTransformForSector(sector, selected);
+      if (immediate || prefersReducedMotion || isHidden || typeof el.animate !== "function") {
+        el.style.transform = targetTransform;
+        el.style.willChange = "auto";
+        return;
       }
-    });
 
-    if (hubRef.current) {
-      animate(hubRef.current, {
-        scale: [0.96, 1],
-        duration: 350,
-        ease: "outBack(1.4)",
-      });
+      const currentTransform = el.style.transform || "translate(0px, 0px) scale(1)";
+      el.style.willChange = "transform";
+      const anim = el.animate(
+        [
+          { transform: currentTransform },
+          { transform: targetTransform },
+        ],
+        {
+          duration: selected ? 450 : 260,
+          easing: selected ? "cubic-bezier(0.34, 1.56, 0.64, 1)" : "cubic-bezier(0.25, 0.46, 0.45, 0.94)",
+          fill: "forwards",
+        }
+      );
+      anim.onfinish = () => {
+        el.style.transform = targetTransform;
+        el.style.willChange = "auto";
+        anim.cancel();
+      };
+    };
+
+    const prevMode = prevSelectedModeRef.current;
+    if (prevMode === null) {
+      // Initial mount: position selected sector immediately without animating all 8
+      animateSector(selectedMode, true, true);
+    } else if (prevMode !== selectedMode) {
+      animateSector(prevMode, false, false);
+      animateSector(selectedMode, true, false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedMode]);
+    prevSelectedModeRef.current = selectedMode;
+
+    if (prevMode !== null && prevMode !== selectedMode && hubRef.current && !prefersReducedMotion && !isHidden && typeof hubRef.current.animate === "function") {
+      const hub = hubRef.current;
+      hub.style.willChange = "transform";
+      const hubAnim = hub.animate(
+        [{ transform: "scale(0.96)" }, { transform: "scale(1)" }],
+        {
+          duration: 320,
+          easing: "cubic-bezier(0.34, 1.56, 0.64, 1)",
+        }
+      );
+      hubAnim.onfinish = () => {
+        hub.style.willChange = "auto";
+      };
+    }
+  }, [selectedMode, sectors]);
 
   // Click: select on first click, trigger compress on second click
   const handleWedgeClick = useCallback((mode: RadialMode) => {
@@ -184,17 +219,13 @@ export function RadialSelector({
       <svg
         viewBox="0 0 400 400"
         className="w-full h-full overflow-visible"
-        style={{ filter: "drop-shadow(0 16px 28px rgba(0,0,0,0.75))" }}
       >
         <defs>
-          {/* Lighter, GPU-friendly shadow — no double feDropShadow stacking */}
-          <filter id="frostedGlassFilter" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="rgba(0,0,0,0.6)" />
-          </filter>
-
-          <filter id="darkGlassFilter" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="3" stdDeviation="4" floodColor="rgba(0,0,0,0.35)" />
-          </filter>
+          <radialGradient id="dialShadowGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="55%" stopColor="rgba(0,0,0,0.65)" />
+            <stop offset="85%" stopColor="rgba(0,0,0,0.28)" />
+            <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+          </radialGradient>
 
           <linearGradient id="activeGlassGrad" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#ffffff" stopOpacity="0.98" />
@@ -218,6 +249,9 @@ export function RadialSelector({
             <stop offset="100%" stopColor="#0d1017" />
           </radialGradient>
         </defs>
+
+        {/* Static dial drop-shadow */}
+        <circle cx={cx} cy={cy + 14} r={rOut + 24} fill="url(#dialShadowGrad)" pointerEvents="none" />
 
         {/* Outer Ring Sectors */}
         {sectors.map((sector) => {
@@ -257,14 +291,19 @@ export function RadialSelector({
               onClick={() => handleWedgeClick(sector.id)}
               onDoubleClick={() => handleWedgeDoubleClick(sector.id)}
               className="cursor-pointer"
-              style={{ transformOrigin: `${cx}px ${cy}px` }}
+              style={{ transformBox: "fill-box", transformOrigin: "center" }}
             >
+              <path
+                d={pathD}
+                transform={isSelected ? "translate(0, 6)" : "translate(0, 3)"}
+                fill={isSelected ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.3)"}
+                pointerEvents="none"
+              />
               <path
                 d={pathD}
                 fill={isSelected ? "url(#activeGlassGrad)" : "url(#inactiveDarkGlass)"}
                 stroke={isSelected ? "#ffffff" : "rgba(255, 255, 255, 0.12)"}
                 strokeWidth={isSelected ? 2 : 1}
-                filter={isSelected ? "url(#frostedGlassFilter)" : "url(#darkGlassFilter)"}
               />
 
               {isSelected && (
@@ -285,9 +324,6 @@ export function RadialSelector({
                 fontSize="12"
                 fontWeight={isSelected ? "900" : "600"}
                 className="pointer-events-none select-none tracking-tight"
-                style={{
-                  filter: isSelected ? "drop-shadow(0 1px 1px rgba(255,255,255,0.4))" : undefined,
-                }}
               >
                 {sector.title}
               </text>
@@ -387,4 +423,4 @@ export function RadialSelector({
       </div>
     </div>
   );
-}
+});

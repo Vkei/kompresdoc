@@ -37,8 +37,8 @@ export function ProgressView({ progress, onCancel, fileName }: ProgressViewProps
 
         <div className="h-2.5 w-full bg-zinc-900 rounded-full overflow-hidden p-0.5 border border-white/[0.06]">
           <div
-            className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-sm shadow-emerald-500/50"
-            style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+            className="h-full w-full origin-left bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-transform duration-300 shadow-sm shadow-emerald-500/50"
+            style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, progress.percent / 100))})` }}
           />
         </div>
       </div>
@@ -47,7 +47,7 @@ export function ProgressView({ progress, onCancel, fileName }: ProgressViewProps
       <div className="pt-2">
         <button
           onClick={onCancel}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 bg-zinc-900/60 hover:bg-zinc-800/80 border border-white/[0.06] transition-all"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 bg-zinc-900/60 hover:bg-zinc-800/80 border border-white/[0.06] transition-colors"
         >
           <XCircle className="h-3.5 w-3.5" />
           <span>Cancel Compression</span>

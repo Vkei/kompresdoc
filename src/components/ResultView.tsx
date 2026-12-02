@@ -23,11 +23,20 @@ interface ResultViewProps {
 
 export function ResultView({ result, fileName, onReset }: ResultViewProps) {
   useEffect(() => {
-    // Fire celebratory confetti on mount
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion || (typeof document !== "undefined" && document.hidden)) {
+      return;
+    }
+
+    // Fire short celebratory confetti on mount
     try {
       confetti({
-        particleCount: 50,
-        spread: 60,
+        particleCount: 35,
+        spread: 55,
+        ticks: 80,
+        decay: 0.92,
         origin: { y: 0.7 },
         colors: ["#10b981", "#14b8a6", "#06b6d4", "#f59e0b"],
       });
@@ -119,8 +128,8 @@ export function ResultView({ result, fileName, onReset }: ResultViewProps) {
         </div>
         <div className="relative h-4 w-full bg-zinc-900 rounded-full overflow-hidden p-0.5 border border-white/[0.06]">
           <div
-            className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-500 shadow-sm shadow-emerald-500/50"
-            style={{ width: `${compressionRatioPercent}%` }}
+            className="h-full w-full origin-left bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-transform duration-500 shadow-sm shadow-emerald-500/50"
+            style={{ transform: `scaleX(${compressionRatioPercent / 100})` }}
           />
         </div>
       </div>
@@ -130,7 +139,7 @@ export function ResultView({ result, fileName, onReset }: ResultViewProps) {
         <a
           href={result.downloadUrl}
           download={downloadName}
-          className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 font-semibold text-sm tracking-tight flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all hover:scale-[1.02] active:scale-[0.98]"
+          className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 font-semibold text-sm tracking-tight flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-transform hover:scale-[1.02] active:scale-[0.98]"
         >
           <Download className="h-4 w-4" />
           <span>Download Compressed PDF</span>
@@ -140,7 +149,7 @@ export function ResultView({ result, fileName, onReset }: ResultViewProps) {
           href={result.downloadUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-zinc-900/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 font-medium text-sm border border-white/[0.08] flex items-center justify-center gap-2 transition-all"
+          className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-zinc-900/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 font-medium text-sm border border-white/[0.08] flex items-center justify-center gap-2 transition-colors"
         >
           <ExternalLink className="h-4 w-4" />
           <span>Preview in Browser</span>
@@ -148,7 +157,7 @@ export function ResultView({ result, fileName, onReset }: ResultViewProps) {
 
         <button
           onClick={onReset}
-          className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-zinc-900/40 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 font-medium text-sm border border-white/[0.06] flex items-center justify-center gap-2 transition-all"
+          className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-zinc-900/40 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 font-medium text-sm border border-white/[0.06] flex items-center justify-center gap-2 transition-colors"
         >
           <RotateCcw className="h-4 w-4" />
           <span>Compress Another</span>

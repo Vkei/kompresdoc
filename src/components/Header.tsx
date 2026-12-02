@@ -5,7 +5,7 @@ import { ShieldCheck, FileText, Sparkles } from "lucide-react";
 
 export function Header() {
   return (
-    <header className="w-full border-b border-white/[0.06] bg-zinc-950/60 backdrop-blur-xl sticky top-0 z-50">
+    <header className="w-full border-b border-white/[0.06] bg-zinc-950/95 sticky top-0 z-50">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 p-[1px] shadow-lg shadow-emerald-500/20">
@@ -30,8 +30,8 @@ export function Header() {
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span className="relative flex h-2 w-2 items-center justify-center">
+              <span className="absolute inline-flex h-3 w-3 rounded-full bg-emerald-400/30"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
             <span className="hidden sm:inline">100% Offline &amp; Private</span>

@@ -80,22 +80,52 @@ export function PreviewConfig({
 
   // Anime.js animation for headline number and watermark on mode change
   useEffect(() => {
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isHidden = typeof document !== "undefined" && document.hidden;
+
+    if (prefersReducedMotion || isHidden) {
+      if (watermarkRef.current) {
+        watermarkRef.current.style.opacity = "0.05";
+        watermarkRef.current.style.transform = "translateY(0px)";
+      }
+      return;
+    }
+
+    let headAnim: ReturnType<typeof animate> | null = null;
     if (headlineTargetRef.current) {
-      animate(headlineTargetRef.current, {
+      headlineTargetRef.current.style.willChange = "transform";
+      headAnim = animate(headlineTargetRef.current, {
         scale: [1.14, 1],
         duration: 450,
         ease: "outElastic(1.2, 0.5)",
+        onComplete: () => {
+          if (headlineTargetRef.current) headlineTargetRef.current.style.willChange = "auto";
+        },
       });
     }
 
+    let wmAnim: ReturnType<typeof animate> | null = null;
     if (watermarkRef.current) {
-      animate(watermarkRef.current, {
+      watermarkRef.current.style.willChange = "transform, opacity";
+      wmAnim = animate(watermarkRef.current, {
         opacity: [0, 0.05],
         translateY: [20, 0],
         duration: 500,
         ease: "outQuad",
+        onComplete: () => {
+          if (watermarkRef.current) watermarkRef.current.style.willChange = "auto";
+        },
       });
     }
+
+    return () => {
+      if (headAnim) headAnim.pause();
+      if (wmAnim) wmAnim.pause();
+      if (headlineTargetRef.current) headlineTargetRef.current.style.willChange = "auto";
+      if (watermarkRef.current) watermarkRef.current.style.willChange = "auto";
+    };
   }, [selectedMode, currentCompressedSize]);
 
   const handleTargetInputChange = (val: string) => {
@@ -248,7 +278,7 @@ export function PreviewConfig({
         <button
           onClick={onReset}
           disabled={isProcessing}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 rounded-xl bg-zinc-900/60 hover:bg-zinc-800 border border-white/[0.06] transition-all"
+          className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 rounded-xl bg-zinc-900/60 hover:bg-zinc-800 border border-white/[0.06] transition-colors"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           <span>Change File</span>
@@ -266,7 +296,7 @@ export function PreviewConfig({
           onClick={() => handleShortcutClick("1mb")}
           onDoubleClick={() => executeCompressionForMode("1mb")}
           title="Click to select · Click again to compress immediately"
-          className={`group flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`group flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-[transform,background-color,border-color,color] cursor-pointer ${
             selectedMode === "1mb"
               ? "bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-500/30 scale-105 ring-2 ring-emerald-300"
               : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-white/10"
@@ -286,7 +316,7 @@ export function PreviewConfig({
           onClick={() => handleShortcutClick("500kb")}
           onDoubleClick={() => executeCompressionForMode("500kb")}
           title="Click to select · Click again to compress immediately"
-          className={`group flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`group flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-[transform,background-color,border-color,color] cursor-pointer ${
             selectedMode === "500kb"
               ? "bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-500/30 scale-105 ring-2 ring-emerald-300"
               : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-white/10"
@@ -305,7 +335,7 @@ export function PreviewConfig({
         <button
           onClick={() => handleShortcutClick("target")}
           onDoubleClick={() => executeCompressionForMode("target")}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
             selectedMode === "target"
               ? "bg-zinc-700 text-zinc-100 border border-emerald-500/50"
               : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
@@ -319,7 +349,7 @@ export function PreviewConfig({
       {/* MASSIVE HEADLINE (8.4 MB → 1.6 MB) with Anime.js spring scale */}
       <div className="relative z-10 text-center py-2 space-y-1">
         <div className="inline-flex items-center justify-center gap-3 sm:gap-6 flex-wrap">
-          <span className="text-3xl sm:text-5xl lg:text-6xl font-black font-mono tracking-tight text-zinc-300 drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]">
+          <span className="text-3xl sm:text-5xl lg:text-6xl font-black font-mono tracking-tight text-zinc-300 [text-shadow:0_8px_16px_rgba(0,0,0,0.8)]">
             {formatBytes(metadata.fileSize)}
           </span>
           <span className="text-2xl sm:text-4xl lg:text-5xl font-black text-zinc-500">
@@ -327,7 +357,7 @@ export function PreviewConfig({
           </span>
           <span
             ref={headlineTargetRef}
-            className="inline-block text-3xl sm:text-5xl lg:text-6xl font-black font-mono tracking-tight text-emerald-400 drop-shadow-[0_0_35px_rgba(52,211,153,0.5)]"
+            className="inline-block text-3xl sm:text-5xl lg:text-6xl font-black font-mono tracking-tight text-emerald-400 [text-shadow:0_0_24px_rgba(52,211,153,0.45)]"
           >
             {formatBytes(currentCompressedSize)}
           </span>
@@ -383,7 +413,7 @@ export function PreviewConfig({
 
       {/* TARGET SIZE CONTROL PANEL */}
       <div
-        className={`relative z-10 p-5 sm:p-6 rounded-2xl transition-all duration-300
+        className={`relative z-10 p-5 sm:p-6 rounded-2xl transition-colors duration-300
           ${
             selectedMode === "target" || selectedMode === "1mb" || selectedMode === "500kb"
               ? "bg-zinc-950/80 border-2 border-emerald-500/50 shadow-2xl shadow-emerald-500/10"
@@ -494,7 +524,7 @@ export function PreviewConfig({
                   executeCompressionForMode(mode, kb);
                 }}
                 title="Click to select · Click again to compress immediately"
-                className={`px-3 py-1 rounded-xl text-xs font-mono font-semibold transition-all cursor-pointer
+                className={`px-3 py-1 rounded-xl text-xs font-mono font-semibold transition-[transform,background-color,border-color,color] cursor-pointer
                   ${
                     isMatch
                       ? "bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/30 scale-105 ring-2 ring-emerald-300"
@@ -519,7 +549,7 @@ export function PreviewConfig({
         <button
           onClick={handleStart}
           disabled={isProcessing}
-          className="w-full sm:w-auto px-10 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 text-zinc-950 font-black text-base tracking-tight flex items-center justify-center gap-3 shadow-xl shadow-emerald-500/30 transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+          className="w-full sm:w-auto px-10 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 text-zinc-950 font-black text-base tracking-tight flex items-center justify-center gap-3 shadow-xl shadow-emerald-500/30 transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
         >
           <Sparkles className="h-5 w-5" />
           <span>
