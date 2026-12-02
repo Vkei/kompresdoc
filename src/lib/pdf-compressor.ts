@@ -137,7 +137,7 @@ export const COMPRESSION_PROFILES: Record<CompressionLevel, CompressionProfile> 
   },
 };
 
-export const TARGET_PRESETS_KB = [100, 200, 300, 500, 1000, 1600, 2000, 5000];
+export const TARGET_PRESETS_KB = [100, 200, 300, 500, 1024, 1638, 2048, 5120];
 
 export interface ProgressState {
   current: number;
@@ -314,6 +314,8 @@ function pickSamplePages(totalPages: number, maxSamples: number = 5): number[] {
   return Array.from(pages).sort((a, b) => a - b);
 }
 
+type PageRenderCache = Map<string, { bytes: Uint8Array; width: number; height: number }>;
+
 async function executeCompressionPass(
   pdfDoc: import("pdfjs-dist").PDFDocumentProxy,
   totalPages: number,
@@ -326,7 +328,9 @@ async function executeCompressionPass(
   abortSignal?: AbortSignal,
   pageNumbers?: number[],
   progressRange?: { start: number; end: number },
-  statusPrefix?: string
+  statusPrefix?: string,
+  renderCache?: PageRenderCache,
+  perPageParams?: (pageNum: number) => { quality: number; dpi: number; maxDim: number }
 ): Promise<Blob> {
   const outputPdf = await PDFDocument.create();
   const pagesToProcess = pageNumbers ?? Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -338,6 +342,7 @@ async function executeCompressionPass(
     }
 
     const pageNum = pagesToProcess[idx];
+    const pParams = perPageParams ? perPageParams(pageNum) : { quality, dpi, maxDim };
     let percent: number;
     if (progressRange) {
       percent = Math.round(progressRange.start + ((idx + 1) / count) * (progressRange.end - progressRange.start));
@@ -361,17 +366,28 @@ async function executeCompressionPass(
       });
     }
 
-    const page = await pdfDoc.getPage(pageNum);
-    const { blob: imgBlob, width, height } = await renderPageToJpegBlob(page, quality, dpi, maxDim);
-    const imgBytes = new Uint8Array(await imgBlob.arrayBuffer());
+    const cacheKey = `${pageNum}:${pParams.quality.toFixed(4)}:${pParams.dpi}:${pParams.maxDim}`;
+    let cached = renderCache?.get(cacheKey);
+    if (!cached) {
+      const page = await pdfDoc.getPage(pageNum);
+      const { blob: imgBlob, width, height } = await renderPageToJpegBlob(
+        page,
+        pParams.quality,
+        pParams.dpi,
+        pParams.maxDim
+      );
+      const imgBytes = new Uint8Array(await imgBlob.arrayBuffer());
+      cached = { bytes: imgBytes, width, height };
+      renderCache?.set(cacheKey, cached);
+    }
 
-    const embeddedJpg = await outputPdf.embedJpg(imgBytes);
-    const outputPage = outputPdf.addPage([width, height]);
+    const embeddedJpg = await outputPdf.embedJpg(cached.bytes);
+    const outputPage = outputPdf.addPage([cached.width, cached.height]);
     outputPage.drawImage(embeddedJpg, {
       x: 0,
       y: 0,
-      width,
-      height,
+      width: cached.width,
+      height: cached.height,
     });
 
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -399,14 +415,30 @@ export async function compressPdf(
   const originalSize = file.size;
   const fileBytes = await file.arrayBuffer();
 
-  // Resolve targetBytes for forced options
+  // Resolve targetBytes for forced options AND dial presets (light, balanced, strong, extreme)
   if (level === "1mb") {
     targetBytes = 1024 * 1024;
   } else if (level === "500kb") {
     targetBytes = 500 * 1024;
+  } else if (
+    level === "light" ||
+    level === "balanced" ||
+    level === "strong" ||
+    level === "extreme"
+  ) {
+    targetBytes =
+      targetBytes ??
+      Math.min(originalSize, Math.round(originalSize * COMPRESSION_PROFILES[level].defaultRatio));
   }
 
-  const isForcedTarget = level === "target" || level === "1mb" || level === "500kb";
+  const isForcedTarget =
+    level === "target" ||
+    level === "1mb" ||
+    level === "500kb" ||
+    level === "light" ||
+    level === "balanced" ||
+    level === "strong" ||
+    level === "extreme";
 
   const report = (p: ProgressState) => {
     if (onProgress) onProgress(p);
@@ -460,15 +492,16 @@ export async function compressPdf(
   const totalPages = pdfDoc.numPages;
 
   try {
-    // FORCED TARGET SIZE ADAPTIVE BINARY-SEARCH COMPRESSION (for '1mb', '500kb', and custom 'target')
+    // FORCED TARGET SIZE ADAPTIVE INTERPOLATION + BISECTION ENGINE (max 12 passes, 97-100% target)
     if (isForcedTarget && targetBytes) {
+      const renderCache: PageRenderCache = new Map();
       const budgetPerPage = targetBytes / totalPages;
       let t = 0.55;
-      if (budgetPerPage < 20 * 1024) t = 0.22;
-      else if (budgetPerPage < 45 * 1024) t = 0.38;
-      else if (budgetPerPage < 90 * 1024) t = 0.55;
+      if (budgetPerPage < 20 * 1024) t = 0.20;
+      else if (budgetPerPage < 45 * 1024) t = 0.36;
+      else if (budgetPerPage < 90 * 1024) t = 0.54;
       else if (budgetPerPage < 180 * 1024) t = 0.72;
-      else t = 0.85;
+      else t = 0.86;
 
       const targetKbLabel = Math.round(targetBytes / 1024);
       report({
@@ -479,20 +512,33 @@ export async function compressPdf(
         statusText: `Calibrating target size (${targetKbLabel} KB)...`,
       });
 
-      let low = 0;
-      let high = 1;
+      let lowT = 0;
+      let lowSize = 0;
+      let highT = 1;
+      let highSize = Infinity;
+      let bestUnderT = 0;
+      let bestHighT = 1;
       let passesRun = 0;
       let bestUnderBlob: Blob | null = null;
       let smallestBlob: Blob | null = null;
 
+      const nextInterpolatedT = (lT: number, lSize: number, hT: number, hSize: number, target: number) => {
+        if (lSize > 0 && hSize < Infinity && hSize > lSize) {
+          const frac = (target * 0.985 - lSize) / (hSize - lSize);
+          const clampedFrac = Math.max(0.08, Math.min(0.92, frac));
+          return lT + clampedFrac * (hT - lT);
+        }
+        return (lT + hT) / 2;
+      };
+
+      const maxTotalPasses = 12;
+
       if (totalPages <= 5) {
-        // Direct full-document binary search for fast documents (<= 5 pages), max 8 iterations
-        const maxPasses = 8;
-        for (let i = 0; i < maxPasses; i++) {
+        for (let i = 0; i < maxTotalPasses; i++) {
           passesRun++;
           const { quality, dpi, maxDim } = compressionParamsForT(t);
-          const startPct = 10 + Math.round((i / maxPasses) * 80);
-          const endPct = 10 + Math.round(((i + 1) / maxPasses) * 80);
+          const startPct = 10 + Math.round((i / maxTotalPasses) * 82);
+          const endPct = 10 + Math.round(((i + 1) / maxTotalPasses) * 82);
 
           const blob = await executeCompressionPass(
             pdfDoc,
@@ -501,12 +547,13 @@ export async function compressPdf(
             dpi,
             maxDim,
             i,
-            maxPasses,
+            maxTotalPasses,
             onProgress,
             abortSignal,
             undefined,
             { start: startPct, end: endPct },
-            `Calibrating pass ${i + 1} for ${targetKbLabel} KB`
+            `Calibrating pass ${i + 1} for ${targetKbLabel} KB`,
+            renderCache
           );
 
           if (!smallestBlob || blob.size < smallestBlob.size) {
@@ -516,27 +563,30 @@ export async function compressPdf(
           if (blob.size <= targetBytes) {
             if (!bestUnderBlob || blob.size > bestUnderBlob.size) {
               bestUnderBlob = blob;
+              bestUnderT = t;
             }
-            // Within 90%–100% of target or already at maximum raster quality (250 DPI, Q=0.92) -> done
-            if (blob.size >= targetBytes * 0.90 || t >= 0.98) {
+            if (blob.size >= targetBytes * 0.97 || t >= 0.99) {
               break;
             }
-            low = t;
+            lowT = t;
+            lowSize = blob.size;
           } else {
-            high = t;
+            highT = t;
+            highSize = blob.size;
+            bestHighT = t;
           }
 
-          if (high - low < 0.015) break;
-          t = (low + high) / 2;
+          if (highT - lowT < 0.008) break;
+          t = nextInterpolatedT(lowT, lowSize, highT, highSize, targetBytes);
         }
       } else {
-        // Large PDF (> 5 pages): calibrate rapidly on 5 evenly-spaced sample pages first
+        // Large PDF (> 5 pages): calibrate on 5 evenly-spaced sample pages first (up to 7 passes)
         const samplePages = pickSamplePages(totalPages, 5);
         const sampleRatio = totalPages / samplePages.length;
         let bestSampleT = t;
         let foundSampleUnder = false;
 
-        const maxCalPasses = 5;
+        const maxCalPasses = 7;
         for (let i = 0; i < maxCalPasses; i++) {
           passesRun++;
           const { quality, dpi, maxDim } = compressionParamsForT(t);
@@ -555,35 +605,44 @@ export async function compressPdf(
             abortSignal,
             samplePages,
             { start: startPct, end: endPct },
-            `Sampling pages (${i + 1}/${maxCalPasses})`
+            `Sampling pages (${i + 1}/${maxCalPasses})`,
+            renderCache
           );
 
           const estimatedFullSize = sampleBlob.size * sampleRatio;
-          if (estimatedFullSize <= targetBytes * 0.97) {
+          if (estimatedFullSize <= targetBytes) {
             if (!foundSampleUnder || t > bestSampleT) {
               bestSampleT = t;
               foundSampleUnder = true;
             }
-            if (estimatedFullSize >= targetBytes * 0.90 || t >= 0.98) {
+            if (estimatedFullSize >= targetBytes * 0.97 || t >= 0.99) {
               break;
             }
-            low = t;
+            lowT = t;
+            lowSize = estimatedFullSize;
           } else {
-            high = t;
+            highT = t;
+            highSize = estimatedFullSize;
           }
 
-          if (high - low < 0.02) break;
-          t = (low + high) / 2;
+          if (highT - lowT < 0.01) break;
+          t = nextInterpolatedT(lowT, lowSize, highT, highSize, targetBytes);
         }
 
-        let currentT = foundSampleUnder ? bestSampleT : low;
+        // Reset full-document bounds around calibrated estimate
+        lowT = 0;
+        lowSize = 0;
+        highT = 1;
+        highSize = Infinity;
+        let currentT = foundSampleUnder ? bestSampleT : t;
 
-        // Run full-document passes (1 main pass + up to 2 corrective passes, total <= 8)
-        for (let fullIdx = 0; fullIdx < 3; fullIdx++) {
+        // Run full-document passes using remaining pass budget (up to 12 total)
+        const remainingPasses = maxTotalPasses - passesRun;
+        for (let fullIdx = 0; fullIdx < remainingPasses; fullIdx++) {
           passesRun++;
           const { quality, dpi, maxDim } = compressionParamsForT(currentT);
-          const startPct = 45 + fullIdx * 17;
-          const endPct = Math.min(97, startPct + 17);
+          const startPct = 45 + Math.round((fullIdx / remainingPasses) * 48);
+          const endPct = Math.min(95, 45 + Math.round(((fullIdx + 1) / remainingPasses) * 48));
 
           const fullBlob = await executeCompressionPass(
             pdfDoc,
@@ -592,14 +651,15 @@ export async function compressPdf(
             dpi,
             maxDim,
             fullIdx,
-            3,
+            remainingPasses,
             onProgress,
             abortSignal,
             undefined,
             { start: startPct, end: endPct },
             fullIdx === 0
               ? `Compressing all ${totalPages} pages`
-              : `Refining to match ${targetKbLabel} KB`
+              : `Refining to match ${targetKbLabel} KB`,
+            renderCache
           );
 
           if (!smallestBlob || fullBlob.size < smallestBlob.size) {
@@ -609,22 +669,69 @@ export async function compressPdf(
           if (fullBlob.size <= targetBytes) {
             if (!bestUnderBlob || fullBlob.size > bestUnderBlob.size) {
               bestUnderBlob = fullBlob;
+              bestUnderT = currentT;
             }
-            // Within 90%–100% of target or max quality reached
-            if (fullBlob.size >= targetBytes * 0.90 || currentT >= 0.98) {
+            if (fullBlob.size >= targetBytes * 0.97 || currentT >= 0.99) {
               break;
             }
-            low = currentT;
-            currentT = (low + high) / 2;
+            lowT = currentT;
+            lowSize = fullBlob.size;
           } else {
-            high = currentT;
-            // Scale down proportionally when overshooting on full pass
-            const overshootRatio = targetBytes / fullBlob.size;
-            const adjustedT = currentT * Math.pow(overshootRatio, 0.7);
-            currentT = Math.max(low, Math.min((low + high) / 2, adjustedT));
+            highT = currentT;
+            highSize = fullBlob.size;
+            bestHighT = currentT;
           }
 
-          if (high - low < 0.015) break;
+          if (highT - lowT < 0.008) break;
+          currentT = nextInterpolatedT(lowT, lowSize, highT, highSize, targetBytes);
+        }
+      }
+
+      // Hybrid multi-page assembly: if no single setting landed in [97%, 100%] and we have
+      // both an under-target pass (lowSize) and an over-target pass (highSize), mix pages
+      // from cache so the result lands in [97%, 100%] without re-rendering!
+      if (
+        totalPages > 1 &&
+        bestUnderBlob &&
+        bestUnderBlob.size < targetBytes * 0.97 &&
+        highSize < Infinity &&
+        highSize > targetBytes &&
+        passesRun < maxTotalPasses
+      ) {
+        const lowParams = compressionParamsForT(bestUnderT);
+        const highParams = compressionParamsForT(bestHighT);
+        const rawK = Math.floor(
+          ((targetBytes * 0.99 - bestUnderBlob.size) / (highSize - bestUnderBlob.size)) * totalPages
+        );
+        let k = Math.max(1, Math.min(totalPages - 1, rawK));
+
+        while (k >= 1 && passesRun < maxTotalPasses) {
+          passesRun++;
+          const cutoff = k;
+          const hybridBlob = await executeCompressionPass(
+            pdfDoc,
+            totalPages,
+            lowParams.quality,
+            lowParams.dpi,
+            lowParams.maxDim,
+            passesRun - 1,
+            maxTotalPasses,
+            onProgress,
+            abortSignal,
+            undefined,
+            { start: 94, end: 98 },
+            `Fine-tuning page mix (${k}/${totalPages})`,
+            renderCache,
+            (pageNum) => (pageNum <= cutoff ? highParams : lowParams)
+          );
+
+          if (hybridBlob.size <= targetBytes) {
+            if (hybridBlob.size > bestUnderBlob.size) {
+              bestUnderBlob = hybridBlob;
+            }
+            break;
+          }
+          k--;
         }
       }
 
@@ -637,16 +744,23 @@ export async function compressPdf(
       const compressedSize = finalBlob.size;
       const savedBytes = Math.max(0, originalSize - compressedSize);
       const savedPercent = (savedBytes / originalSize) * 100;
-      const targetMet = compressedSize <= targetBytes;
+      const targetMet = compressedSize <= targetBytes && compressedSize >= targetBytes * 0.97;
+
+      let statusText: string;
+      if (targetMet) {
+        statusText = `Target Met! Compressed to ${Math.round(compressedSize / 1024)} KB.`;
+      } else if (compressedSize > targetBytes) {
+        statusText = `Could not reach ${targetKbLabel} KB target (minimum quality reached). Actual size: ${Math.round(compressedSize / 1024)} KB.`;
+      } else {
+        statusText = `Document is ${Math.round(compressedSize / 1024)} KB at maximum quality (below ${targetKbLabel} KB target).`;
+      }
 
       report({
         current: totalPages,
         total: totalPages,
         percent: 100,
         stage: "done",
-        statusText: targetMet
-          ? `Target Met! Compressed to ${Math.round(compressedSize / 1024)} KB.`
-          : `Could not reach ${targetKbLabel} KB target. Actual size: ${Math.round(compressedSize / 1024)} KB.`,
+        statusText,
       });
 
       return {

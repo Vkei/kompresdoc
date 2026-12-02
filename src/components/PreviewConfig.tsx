@@ -57,12 +57,12 @@ export function PreviewConfig({
     const orig = metadata.fileSize;
     return {
       original: orig,
-      light: Math.round(orig * COMPRESSION_PROFILES.light.defaultRatio),
-      balanced: Math.round(orig * COMPRESSION_PROFILES.balanced.defaultRatio),
-      strong: Math.round(orig * COMPRESSION_PROFILES.strong.defaultRatio),
+      light: Math.min(orig, Math.round(orig * COMPRESSION_PROFILES.light.defaultRatio)),
+      balanced: Math.min(orig, Math.round(orig * COMPRESSION_PROFILES.balanced.defaultRatio)),
+      strong: Math.min(orig, Math.round(orig * COMPRESSION_PROFILES.strong.defaultRatio)),
       "1mb": 1024 * 1024,
       "500kb": 500 * 1024,
-      extreme: Math.round(orig * COMPRESSION_PROFILES.extreme.defaultRatio),
+      extreme: Math.min(orig, Math.round(orig * COMPRESSION_PROFILES.extreme.defaultRatio)),
       target: targetKb * 1024,
     } as Record<RadialMode, number>;
   }, [metadata.fileSize, targetKb]);
@@ -126,6 +126,19 @@ export function PreviewConfig({
     }
   };
 
+  const selectModeSynced = useCallback((mode: RadialMode) => {
+    setSelectedMode(mode);
+    if (mode === "1mb") {
+      setTargetKb(1024);
+      setTargetUnit("MB");
+      setTargetInputValue("1.0");
+    } else if (mode === "500kb") {
+      setTargetKb(500);
+      setTargetUnit("KB");
+      setTargetInputValue("500");
+    }
+  }, []);
+
   // Direct compression execution helper
   const executeCompressionForMode = useCallback((mode: RadialMode, overrideTargetKb?: number) => {
     let targetBytes: number | undefined = undefined;
@@ -135,21 +148,28 @@ export function PreviewConfig({
       targetBytes = 500 * 1024;
     } else if (mode === "target") {
       targetBytes = (overrideTargetKb ?? targetKb) * 1024;
+    } else if (
+      mode === "light" ||
+      mode === "balanced" ||
+      mode === "strong" ||
+      mode === "extreme"
+    ) {
+      targetBytes = calculatedSizes[mode];
     }
     onStartCompress(mode as CompressionLevel, targetBytes);
-  }, [targetKb, onStartCompress]);
+  }, [targetKb, calculatedSizes, onStartCompress]);
 
   // Click once to select, click second time to run!
   const handleShortcutClick = useCallback((mode: RadialMode) => {
     if (selectedMode === mode) {
       executeCompressionForMode(mode);
     } else {
-      setSelectedMode(mode);
+      selectModeSynced(mode);
     }
-  }, [selectedMode, executeCompressionForMode]);
+  }, [selectedMode, executeCompressionForMode, selectModeSynced]);
 
   const handlePresetClick = (kb: number) => {
-    const targetModeToSet: RadialMode = kb === 1000 ? "1mb" : kb === 500 ? "500kb" : "target";
+    const targetModeToSet: RadialMode = kb === 1024 ? "1mb" : kb === 500 ? "500kb" : "target";
     const isAlreadyThisExactPreset =
       selectedMode === targetModeToSet &&
       (targetModeToSet !== "target" || targetKb === kb);
@@ -160,14 +180,18 @@ export function PreviewConfig({
       // Clicked second time on active preset -> execute with exact kb!
       executeCompressionForMode(targetModeToSet, kb);
     } else {
-      if (kb === 1000) {
+      if (kb === 1024) {
+        setTargetUnit("MB");
+        setTargetInputValue("1.0");
         setSelectedMode("1mb");
       } else if (kb === 500) {
+        setTargetUnit("KB");
+        setTargetInputValue("500");
         setSelectedMode("500kb");
       } else {
-        if (kb >= 1000) {
+        if (kb >= 1024) {
           setTargetUnit("MB");
-          setTargetInputValue((kb / 1024).toFixed(2));
+          setTargetInputValue(parseFloat((kb / 1024).toFixed(2)).toString());
         } else {
           setTargetUnit("KB");
           setTargetInputValue(kb.toString());
@@ -350,7 +374,7 @@ export function PreviewConfig({
             originalSize={metadata.fileSize}
             selectedMode={selectedMode}
             targetBytes={targetKb * 1024}
-            onSelectMode={(mode) => setSelectedMode(mode)}
+            onSelectMode={(mode) => selectModeSynced(mode)}
             onTriggerCompress={(mode) => executeCompressionForMode(mode)}
             calculatedSizes={calculatedSizes}
           />
@@ -447,7 +471,7 @@ export function PreviewConfig({
           <span className="text-xs text-zinc-500 mr-1">Quick Limits:</span>
           {TARGET_PRESETS_KB.map((kb) => {
             const isMatch =
-              (selectedMode === "1mb" && kb === 1000) ||
+              (selectedMode === "1mb" && kb === 1024) ||
               (selectedMode === "500kb" && kb === 500) ||
               (selectedMode === "target" && targetKb === kb);
 
@@ -458,7 +482,14 @@ export function PreviewConfig({
                 onClick={() => handlePresetClick(kb)}
                 onDoubleClick={() => {
                   setTargetKb(kb);
-                  const mode = kb === 1000 ? "1mb" : kb === 500 ? "500kb" : "target";
+                  const mode = kb === 1024 ? "1mb" : kb === 500 ? "500kb" : "target";
+                  if (kb === 1024) {
+                    setTargetUnit("MB");
+                    setTargetInputValue("1.0");
+                  } else if (kb === 500) {
+                    setTargetUnit("KB");
+                    setTargetInputValue("500");
+                  }
                   setSelectedMode(mode);
                   executeCompressionForMode(mode, kb);
                 }}
@@ -471,7 +502,7 @@ export function PreviewConfig({
                   }
                 `}
               >
-                {kb >= 1000 ? `${kb / 1000} MB` : `${kb} KB`}
+                {kb >= 1024 ? `${parseFloat((kb / 1024).toFixed(1))} MB` : `${kb} KB`}
               </button>
             );
           })}
